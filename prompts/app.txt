@@ -1,0 +1,1 @@
+Create a Pod manifest (apiVersion v1) named `app` with labels `app: demo` and `run: demo`. It has one container named `app` that runs the image `gcr.io/k8s-k3s/demo:v1.0.0` and exposes TCP containerPort 8000 named `http`.

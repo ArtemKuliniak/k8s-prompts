@@ -1,0 +1,1 @@
+Create a Pod manifest named `app-livenessprobe` in namespace `demo`. It has one container named `app` that runs the image `gcr.io/smartcity-gl/demo:v1.0.1` and exposes TCP containerPort 8000 named `http`. Add an HTTP GET liveness probe on path `/` that references the port by its name `http`, with initialDelaySeconds 5, timeoutSeconds 1, periodSeconds 10 and failureThreshold 3.

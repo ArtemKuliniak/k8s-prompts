@@ -1,0 +1,1 @@
+Create a CronJob manifest (apiVersion batch/v1) named `app-cronjob` that runs on the schedule `*/5 * * * *`. Set concurrencyPolicy to Forbid, successfulJobsHistoryLimit to 3 and failedJobsHistoryLimit to 1. The Pod template has one container named `hello` that runs the image `bash:5.2` with the command `echo` and the argument `Hello world`, and restartPolicy OnFailure.
