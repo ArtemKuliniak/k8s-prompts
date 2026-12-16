@@ -1,0 +1,1 @@
+Create an Ingress manifest (apiVersion networking.k8s.io/v1) named `app-ingress` with ingressClassName `nginx`. Add one rule for the host `demo.example.com` with two paths of pathType Prefix: `/api` routes to the Service `app-api` on port 8080, and `/` routes to the Service `app` on port 8000. Add a TLS section for the host `demo.example.com` that uses the Secret `demo-tls`.

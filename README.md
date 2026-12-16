@@ -23,6 +23,7 @@ The resulting manifest is in the `yaml/` directory.
 | **app-multicontainer** | Create a Pod manifest named `app-two-containers` with an emptyDir volume named `html`. The first container is named `1st`, runs the image `nginx:1.27` and mounts `html` at `/usr/share/nginx/html`. The second container is named `2nd`, runs the image `debian:12-slim`, mounts `html` at `/html` and runs the command `/bin/sh -c` with the argument `while true; do date >> /html/index.html; sleep 1; done`. | Sidecar pattern: two containers in one Pod share an emptyDir. One writes the page, nginx serves it. Image tags are pinned instead of `latest`. | [yaml/app-multicontainer.yaml](yaml/app-multicontainer.yaml) |
 | **app-resources** | Create a Pod manifest named `app-resource`. It has one container named `app` that runs the image `gcr.io/kuar-demo/kuard-amd64:1` and exposes TCP containerPort 8080 named `http`. Add an HTTP GET liveness probe on `/healthy` (initialDelaySeconds 5, timeoutSeconds 1, periodSeconds 10, failureThreshold 3) and an HTTP GET readiness probe on `/ready` (initialDelaySeconds 0, periodSeconds 2, failureThreshold 3, successThreshold 1), both on the port named `http`. Set resource requests to cpu `100m` and memory `128Mi`, and limits to cpu `1000m` and memory `256Mi`. | Requests and limits for CPU and memory: the scheduler places the Pod by requests, the kubelet throttles CPU and OOM-kills on memory above the limits (Burstable QoS). | [yaml/app-resources.yaml](yaml/app-resources.yaml) |
 | **app-secret-env** | Create two manifests in one YAML file separated by `---`. First, a Secret (type Opaque) named `mysecret1` that uses stringData with the keys `username: demo-user` and `password: change-me`. Second, a Pod named `app-secret-env` with restartPolicy Never and one container named `mycontainer` that runs the image `redis:7.4`. The container gets the environment variable `SECRET_USERNAME` from key `username` and `SECRET_PASSWORD` from key `password` of the Secret `mysecret1`, using secretKeyRef. | Passing secrets to a container through environment variables. Ships the referenced Secret (placeholder demo values) in the same file so the example applies on its own. | [yaml/app-secret-env.yaml](yaml/app-secret-env.yaml) |
+| **app-ingress** | Create an Ingress manifest (apiVersion networking.k8s.io/v1) named `app-ingress` with ingressClassName `nginx`. Add one rule for the host `demo.example.com` with two paths of pathType Prefix: `/api` routes to the Service `app-api` on port 8080, and `/` routes to the Service `app` on port 8000. Add a TLS section for the host `demo.example.com` that uses the Secret `demo-tls`. | External HTTP(S) access: host and path routing to two Services with TLS. Used as the input for the Gateway API migration below. | [yaml/app-ingress.yaml](yaml/app-ingress.yaml) |
 
 ## System prompt
 
@@ -39,6 +40,41 @@ Prompts for reviewing and improving existing manifests. Replace `<paste YAML>` w
 | **review** | You are a Kubernetes security and reliability reviewer. Review the manifest below. List every problem as a Markdown table with the columns Severity (high, medium, low), Field, Problem and Fix. Check deprecated API versions, mismatched ports between probes and containers, missing resource requests and limits, images without a pinned tag, missing securityContext and hard-coded secrets. Do not rewrite the whole manifest. Manifest: <paste YAML> | Audit of an existing manifest. The fixed table format makes reviews comparable between files. |
 | **explain** | Explain the manifest below to a junior engineer in at most 8 bullet points: what the workload does, how Kubernetes will schedule and restart it, and what happens when each probe or hook fails. Manifest: <paste YAML> | Onboarding and documentation: a short, bounded explanation of a manifest. |
 | **harden** | Take the manifest below and return only the YAML of a hardened version: add a securityContext with runAsNonRoot true, allowPrivilegeEscalation false, readOnlyRootFilesystem true and drop ALL capabilities; add resource requests and limits if they are missing; keep every other field unchanged. Manifest: <paste YAML> | Step-back after generation: turns a working manifest into a production-ready one without changing its behavior. |
+
+## Bonus: migrating Ingress to Gateway API
+
+[yaml/app-ingress.yaml](yaml/app-ingress.yaml) was converted with
+[ingress2gateway](https://github.com/kubernetes-sigs/ingress2gateway) v1.2.0:
+
+```bash
+go install github.com/kubernetes-sigs/ingress2gateway@v1.2.0   # the sigs.k8s.io path no longer installs: go.mod declares the github.com path
+ingress2gateway print --input-file yaml/app-ingress.yaml --providers ingress-nginx > yaml/app-gateway.yaml
+```
+
+Result: [yaml/app-gateway.yaml](yaml/app-gateway.yaml)
+
+| Ingress field | Gateway API result |
+|---------------|--------------------|
+| `ingressClassName: nginx` | `Gateway` `nginx` with `gatewayClassName: nginx` |
+| `tls` (host `demo.example.com`, Secret `demo-tls`) | Gateway listeners: HTTP on 80 and HTTPS on 443 with `certificateRefs: demo-tls` |
+| `rules[].host` + `paths` | `HTTPRoute` `app-ingress-demo-example-com`: `hostnames` + two `PathPrefix` rules with `backendRefs`, attached to the HTTPS listener via `parentRefs.sectionName` |
+| implicit ingress-nginx behavior: redirect HTTP to HTTPS when TLS is set | a second `HTTPRoute` on port 80 with an explicit `RequestRedirect` filter (`scheme: https`, `308`) |
+
+**What is the key difference between Ingress and HTTPRoute?**
+An Ingress mixes infrastructure and routing in one object: the controller class, TLS and listeners sit next to the paths,
+and anything beyond host/path matching lives in controller-specific annotations.
+An HTTPRoute contains only routing and attaches to a Gateway through `parentRefs`.
+Its features are part of the standard API and portable between implementations: matching by headers, query parameters and method,
+filters (redirects, rewrites, header changes), weighted traffic splitting between backends, and cross-namespace references.
+The conversion shows it: the HTTP to HTTPS redirect, hidden ingress-nginx default behavior, became an explicit rule.
+
+**Who should manage the Gateway, and who the HTTPRoute, and why?**
+Gateway API is role-oriented. The infrastructure provider supplies the `GatewayClass`.
+The platform or cluster operations team owns the `Gateway`: ports, protocols, TLS certificates, the load balancer
+and which namespaces may attach routes (`allowedRoutes`).
+Application developers own `HTTPRoute`s in their own namespaces and change routing for their services on their own.
+This separation maps to RBAC: one shared and secured entry point is managed centrally,
+teams cannot break each other's listeners or certificates, and developers do not have to wait for the platform team to change a route.
 
 ## Prompt engineering techniques used
 
